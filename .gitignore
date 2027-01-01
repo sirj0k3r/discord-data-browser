@@ -1,0 +1,3 @@
+# Ignore the personal Discord export; only the placeholder file is tracked.
+data/*
+!data/.place-your-package-contents-here

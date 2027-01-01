@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Discord Data Browser</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Ccircle%20cx='32'%20cy='32'%20r='32'%20fill='%235865f2'/%3E%3Crect%20x='12'%20y='24'%20width='40'%20height='18'%20rx='9'%20fill='%23fff'/%3E%3Crect%20x='21.5'%20y='27'%20width='3'%20height='12'%20rx='1'%20fill='%235865f2'/%3E%3Crect%20x='17'%20y='31.5'%20width='12'%20height='3'%20rx='1'%20fill='%235865f2'/%3E%3Ccircle%20cx='41'%20cy='30'%20r='2.5'%20fill='%235865f2'/%3E%3Ccircle%20cx='46.5'%20cy='35'%20r='2.5'%20fill='%235865f2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Server rail -->
+    <nav id="server-rail" aria-label="Servers"></nav>
+
+    <!-- Channel sidebar -->
+    <aside id="channel-sidebar">
+      <header id="sidebar-header">
+        <span id="sidebar-title"></span>
+      </header>
+      <div id="channel-list"></div>
+    </aside>
+
+    <!-- Chat area -->
+    <main id="chat">
+      <header id="chat-header"></header>
+      <div id="messages-wrap">
+        <div id="messages" aria-live="polite"></div>
+        <button id="jump-btn" hidden></button>
+      </div>
+      <div id="composer">
+        <div id="composer-inner">
+          <button id="plus-btn" class="composer-icon-btn" aria-label="Add attachment" aria-haspopup="true"></button>
+          <div id="composer-input" role="textbox" aria-readonly="true" tabindex="0"></div>
+          <div id="plus-menu" hidden>
+            <button type="button" class="plus-menu-item" data-readonly-item>
+              <span class="plus-menu-ico">📄</span> Upload
+            </button>
+            <button type="button" class="plus-menu-item" data-readonly-item>
+              <span class="plus-menu-ico">🎮</span> Activity
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Member sidebar -->
+    <aside id="member-sidebar">
+      <div id="member-list"></div>
+    </aside>
+  </div>
+
+  <!-- Search modal -->
+  <div id="search-overlay" hidden>
+    <div id="search-modal" role="dialog" aria-modal="true" aria-label="Search messages">
+      <div id="search-input-row">
+        <span id="search-input-icon"></span>
+        <input id="search-input" type="text" placeholder="Search messages" autocomplete="off" spellcheck="false">
+        <kbd id="search-esc-hint">esc</kbd>
+      </div>
+      <div id="search-meta" hidden></div>
+      <div id="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
