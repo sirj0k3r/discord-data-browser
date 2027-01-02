@@ -1,3 +1,6 @@
 # Ignore the personal Discord export; only the placeholder file is tracked.
 data/*
 !data/.place-your-package-contents-here
+
+# Bun build temp files (stray .<hash>-00000000.bun-build leftovers).
+*.bun-build

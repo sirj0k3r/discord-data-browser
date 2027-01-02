@@ -1,0 +1,201 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: bun-darwin-arm64
+            artifact: discord-browser-macos-arm64
+          - target: bun-darwin-x64
+            artifact: discord-browser-macos-x64
+          - target: bun-linux-x64
+            artifact: discord-browser-linux-x64
+          - target: bun-windows-x64
+            artifact: discord-browser-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned to Bun 1.4.5, the version the compiled-binary path was
+          # verified with locally.
+          bun-version: 1.4.5
+
+      - name: Build ${{ matrix.artifact }}
+        run: bun build --compile --asset=public --target=${{ matrix.target }} --outfile=${{ matrix.artifact }} server.js
+
+      # The compiled binary resolves data/ next to the executable and serves
+      # public/ from the embedded copy — run it in a clean dir with no data/
+      # to prove both work (this is what would catch a __dirname regression).
+      # Only the Linux build can be executed on ubuntu-latest runners.
+      - name: Smoke test (Linux binary only)
+        if: matrix.target == 'bun-linux-x64'
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          cp "${{ matrix.artifact }}" "$SMOKE_DIR/discord-browser"
+          chmod +x "$SMOKE_DIR/discord-browser"
+          cd "$SMOKE_DIR"
+          PORT=3999 ./discord-browser > server.log 2>&1 &
+          SERVER_PID=$!
+          served=0
+          for _ in $(seq 1 50); do
+            if curl -sf http://localhost:3999/ -o page.html && grep -qi '<html' page.html; then
+              served=1
+              break
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$served" -ne 1 ]; then
+            echo "::error::smoke test failed: embedded index.html was not served on /"
+            cat server.log || true
+            kill "$SERVER_PID" 2>/dev/null || true
+            exit 1
+          fi
+          api_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:3999/api/tree 2>/dev/null || true)"
+          if [ "$api_code" != "200" ] || ! kill -0 "$SERVER_PID" 2>/dev/null; then
+            echo "::error::smoke test failed: /api/tree returned HTTP $api_code (expected 200) or the server died"
+            cat server.log || true
+            kill "$SERVER_PID" 2>/dev/null || true
+            exit 1
+          fi
+          echo "Smoke test passed: embedded index.html served, /api/tree responded (HTTP $api_code), process alive."
+          kill "$SERVER_PID" 2>/dev/null || true
+          wait "$SERVER_PID" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  # The Windows PE executable cannot run on ubuntu-latest, so the Windows
+  # binary gets its own job on a windows-latest runner. This is the
+  # definitive check for the win32 embedded-path handling (path.win32 may
+  # rewrite /$bunfs/... to \$bunfs\... or prepend a drive).
+  smoke-windows:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: discord-browser-windows-x64.exe
+          path: artifact
+
+      - name: Smoke test (Windows binary)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $SmokeDir = Join-Path $env:RUNNER_TEMP ('smoke-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $SmokeDir | Out-Null
+          $Exe = Join-Path $SmokeDir 'discord-browser.exe'
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'artifact/discord-browser-windows-x64.exe') $Exe
+          Push-Location $SmokeDir
+          $env:PORT = '3999'
+          $OutLog = Join-Path $SmokeDir 'server.log'
+          $ErrLog = Join-Path $SmokeDir 'server.err.log'
+          $proc = $null
+          $fail = $true
+          try {
+            $proc = Start-Process -FilePath $Exe -NoNewWindow -PassThru `
+              -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog
+            $served = $false
+            for ($i = 0; $i -lt 50; $i++) {
+              if ($proc.HasExited) { break }
+              try {
+                $resp = Invoke-WebRequest -Uri 'http://localhost:3999/' -UseBasicParsing -TimeoutSec 5
+                if ($resp.StatusCode -eq 200 -and $resp.Content -match '(?i)<html') {
+                  $served = $true
+                  break
+                }
+              } catch { }
+              Start-Sleep -Milliseconds 200
+            }
+            if (-not $served) {
+              Write-Host '::error::smoke test failed: embedded index.html was not served on /'
+            } elseif ($proc.HasExited) {
+              Write-Host '::error::smoke test failed: server died after serving /'
+            } else {
+              $ok = $true
+              try {
+                $api = Invoke-WebRequest -Uri 'http://localhost:3999/api/tree' -UseBasicParsing -TimeoutSec 5
+                if ($api.StatusCode -ne 200) {
+                  Write-Host "::error::smoke test failed: /api/tree returned HTTP $($api.StatusCode) (expected 200)"
+                  $ok = $false
+                }
+              } catch {
+                Write-Host "::error::smoke test failed: /api/tree request failed: $_"
+                $ok = $false
+              }
+              try {
+                $js = Invoke-WebRequest -Uri 'http://localhost:3999/app.js' -UseBasicParsing -TimeoutSec 5
+                if ($js.StatusCode -ne 200) {
+                  Write-Host "::error::smoke test failed: /app.js returned HTTP $($js.StatusCode) (expected 200)"
+                  $ok = $false
+                }
+              } catch {
+                Write-Host "::error::smoke test failed: /app.js request failed: $_"
+                $ok = $false
+              }
+              if ($proc.HasExited) {
+                Write-Host '::error::smoke test failed: server process died during smoke checks'
+                $ok = $false
+              }
+              # Traversal attempt: the request line must survive un-normalized
+              # (curl --path-as-is; .NET's Uri would collapse the dot segment
+              # before sending). The server must refuse it with 404, never
+              # serve the file.
+              $travCode = & curl.exe -s -o NUL -w '%{http_code}' --path-as-is --max-time 5 'http://localhost:3999/../server.js'
+              if ($travCode -ne '404') {
+                Write-Host "::error::smoke test failed: traversal GET /../server.js returned HTTP $travCode (expected 404)"
+                $ok = $false
+              }
+              if ($ok) {
+                Write-Host 'Smoke test passed: / served embedded index.html, /api/tree and /app.js returned 200, traversal refused with 404, process alive.'
+                $fail = $false
+              }
+            }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            Get-Content $OutLog -ErrorAction SilentlyContinue
+            Get-Content $ErrLog -ErrorAction SilentlyContinue
+            Pop-Location
+          }
+          if ($fail) { exit 1 }
+
+  release:
+    needs: [build, smoke-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+
+      # Only publish on tag pushes; a workflow_dispatch on a branch would
+      # otherwise create a bogus release (artifacts are still downloadable
+      # from the run itself).
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

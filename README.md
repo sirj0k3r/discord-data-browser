@@ -6,6 +6,38 @@ serves a static vanilla-JS frontend from `public/` and a JSON API that reads
 the export directly from disk, with in-memory caching for the channel tree,
 per-channel messages, and search results.
 
+## Ready-to-run binaries
+
+If you'd rather not install Node.js, download a prebuilt standalone
+executable for your platform from the
+[Releases page](https://github.com/sirj0k3r/discord-data-browser/releases):
+
+| File | Platform |
+| --- | --- |
+| `discord-browser-macos-arm64` | macOS (Apple Silicon) |
+| `discord-browser-macos-x64` | macOS (Intel) |
+| `discord-browser-linux-x64` | Linux (x86-64) |
+| `discord-browser-windows-x64.exe` | Windows (x86-64) |
+
+1. Download the binary for your OS.
+2. Put it in a folder that also contains your `data/` directory — the binary
+   looks for the export right next to itself. (Don't have an export yet? See
+   [Getting your Discord data](#getting-your-discord-data) below.)
+3. Run it: double-click it on Windows, or run
+   `./discord-browser-macos-arm64` (adjust for your platform) from a terminal
+   on macOS/Linux — you may need `chmod +x <file>` once. Then open
+   <http://localhost:3000>. The `PORT` environment variable works as usual.
+
+Notes:
+
+- The macOS binaries are **not signed or notarized**, so the first launch may
+  be blocked by Gatekeeper. Right-click the file → **Open** (or run
+  `xattr -d com.apple.quarantine <file>` in Terminal) to allow it once.
+- The binaries are built with [Bun](https://bun.sh)
+  (`bun build --compile`); the frontend from `public/` is embedded inside the
+  executable, so all you need is the binary plus your `data/` folder. Running
+  with `node server.js` (below) is unaffected.
+
 ## Getting your Discord data
 
 The app reads a **personal Discord data export** that you place in the `data/`

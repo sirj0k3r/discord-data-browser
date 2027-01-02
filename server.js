@@ -12,9 +12,28 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
-const ROOT = __dirname;
+
+// Compiled mode (`bun build --compile`): the entry point runs from Bun's
+// virtual FS and __dirname is frozen to the build-time source dir, so data/
+// is resolved next to the executable and public/ is served from the embedded
+// copy under the virtual root (embedded via `--asset=public`). Plain node/bun
+// runs keep the original __dirname-based layout.
+const BUN_MAIN = typeof Bun !== 'undefined' ? String(Bun.main) : '';
+// Bun.main reveals the compiled binary's virtual-FS entry: `/$bunfs/root/<entry>`
+// on POSIX, `<drive>:/~BUN/root/<entry>` on win32. (Bun.main is the reliable
+// discriminator — Bun.embeddedFiles is an empty array, i.e. truthy, even under
+// plain `bun`.) Residual risk: a future Bun could change these forms; the CI
+// smoke tests (linux + windows) would catch that on the next release.
+const IS_COMPILED = BUN_MAIN.startsWith('/$bunfs/') || /^[A-Za-z]:[/\\]~BUN[/\\]/.test(BUN_MAIN);
+// Embedded-asset virtual root in its native form (e.g. `/$bunfs/root` or
+// `B:/~BUN/root`) — Bun's fs (including on win32) is keyed by exactly this
+// form, so do NOT path.join/path.resolve it (that rewrites separators).
+const EMBEDDED_ROOT = IS_COMPILED
+  ? BUN_MAIN.slice(0, Math.max(BUN_MAIN.lastIndexOf('/'), BUN_MAIN.lastIndexOf('\\')))
+  : null;
+const ROOT = IS_COMPILED ? path.dirname(process.execPath) : __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
-const PUBLIC_DIR = path.join(ROOT, 'public');
+const PUBLIC_DIR = IS_COMPILED ? EMBEDDED_ROOT + '/public' : path.join(ROOT, 'public');
 const MESSAGES_DIR = path.join(DATA_DIR, 'Messages');
 const MESSAGES_INDEX_PATH = path.join(MESSAGES_DIR, 'index.json');
 const SERVERS_DIR = path.join(DATA_DIR, 'Servers');
@@ -605,14 +624,30 @@ function safeResolveUnder(root, requestPath) {
     return null;
   }
   const resolved = path.resolve(path.join(root, decoded));
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) return null;
+  // Compare in normalized forward-slash form: on win32, path.join/resolve
+  // rewrite the embedded root's separators to backslashes.
+  const rootN = root.split(path.sep).join('/');
+  const resolvedN = resolved.split(path.sep).join('/');
+  if (resolvedN !== rootN && !resolvedN.startsWith(rootN + '/')) return null;
   return resolved;
 }
 
+// Returns the Bun virtual-FS path of an embedded file (the exact form Bun's
+// fs accepts, e.g. /$bunfs/root/public/index.html on POSIX or
+// B:/~BUN/root/public/index.html on win32), or null when filePath does not
+// point into the embedded copy. On win32 resolved paths use backslashes, so
+// normalize separators before comparing.
+function embeddedFsPath(filePath) {
+  if (!IS_COMPILED) return null;
+  const normalized = String(filePath).split(path.sep).join('/');
+  return normalized.startsWith(EMBEDDED_ROOT + '/') ? normalized : null;
+}
+
 function streamFile(res, filePath, method, cacheControl) {
+  const embedded = embeddedFsPath(filePath);
   let st;
   try {
-    st = fs.statSync(filePath);
+    st = fs.statSync(embedded || filePath);
   } catch {
     return false;
   }
@@ -625,6 +660,21 @@ function streamFile(res, filePath, method, cacheControl) {
   });
   if (method === 'HEAD') {
     res.end();
+    return true;
+  }
+  if (embedded) {
+    // Bun's embedded files support readFileSync/statSync but not fd-based
+    // I/O (createReadStream/open fail with ENOENT) — read whole files.
+    // Pass the virtual-FS path in its native form (`/$bunfs/...` or
+    // `<drive>:/~BUN/...`): that is how Bun's fs keys embedded assets,
+    // regardless of how the request path was resolved.
+    try {
+      res.end(fs.readFileSync(embedded));
+    } catch {
+      // Headers may already be sent; the only safe recovery is dropping
+      // the socket.
+      res.destroy();
+    }
     return true;
   }
   fs.createReadStream(filePath).pipe(res);
